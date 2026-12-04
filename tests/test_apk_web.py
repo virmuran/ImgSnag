@@ -428,6 +428,55 @@ def test_full_chain():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_dup_hint_folder_gone():
+    """「之前解析过」提醒要看一眼图还在不在：删了直说下落（桌面端同款文案）。
+
+    用户报障的变体：文件夹明明删了，提醒还光说「已下载 N 张」，看起来像
+    "不能再解析了"。探询注入不了（album_dir_exists=None）时两边尾巴都不说。
+
+    ⚠ start() 是单例：每个场景必须 web.stop() 之后再重新起，否则拿到的
+    还是上一个引擎（第一个场景的注入点会被四个场景共用）。
+    """
+    def reparse_hint(exists):
+        tmp = tempfile.mkdtemp()
+        try:
+            cli, _, _ = _boot(tmp, album_dir_exists=exists)
+            cli.post('/api/parse', {'source': ARTICLE_URL})
+            cli.wait()
+            cli.post('/api/save', {'idxs': [1, 2]})
+            cli.wait(want=('saved', 'error'))
+            cli.post('/api/parse', {'source': ARTICLE_URL})  # 再解析同一个链接
+            cli.wait()
+            for _ in range(50):                 # 提醒在 ready 之后才补齐，轮询到它出现
+                st = cli.json('/api/state')
+                if st['dupHint']:
+                    return st['dupHint']
+                time.sleep(0.1)
+            return st['dupHint']
+        finally:
+            web.stop()
+
+    hint = reparse_hint(lambda sub: True)
+    check('之前解析过' in hint, '二次解析亮提醒')
+    check('多存一份' in hint, f'文件夹还在 → 补一句下落：{hint!r}')
+
+    hint = reparse_hint(lambda sub: False)
+    check('已经不在了' in hint, f'文件夹删了 → 直说不在：{hint!r}')
+    check('重新保存' in hint, '并把"再下载会重新保存"说清')
+    check('多存一份' not in hint, '删了就别再劝人多存一份')
+
+    hint = reparse_hint(None)
+    check('之前解析过' in hint, '探询没注入：提醒本体还在')
+    check('多存一份' not in hint and '已经不在' not in hint,
+          '探不到时两边尾巴都不说（不瞎猜）')
+
+    # 探询抛异常 = 当作还在（宁可少说话，不能崩、不能吓唬人）
+    def broken(_sub):
+        raise RuntimeError('MediaStore 罢工')
+    hint = reparse_hint(broken)
+    check('多存一份' in hint, '探询挂了当作还在，解析不受影响')
+
+
 def test_share_push():
     print('[3] 分享投递（Java → 页面）')
     tmp = tempfile.mkdtemp()
@@ -1628,6 +1677,16 @@ def test_java_contract():
     check('result.confirm()' in main and 'result.cancel()' in main,
           'JsResult 有收尾（confirm/cancel，否则后续对话框全失效）')
 
+    check(re.search(r'albumSubDirExists\(\s*ctx\s*,\s*album_sub\s*\)', webpy) is not None,
+          'Python 侧按 (ctx, album_sub) 调 albumSubDirExists')
+
+    # 相册文件夹存在性探询（「之前解析过」提醒要看图还在不在）
+    sig = re.search(r'public\s+static\s+boolean\s+albumSubDirExists\s*\(([^)]*)\)', gallery)
+    check(sig is not None, 'Java 提供 public static boolean albumSubDirExists(...)')
+    if sig:
+        params = [p.strip().split()[-1] for p in sig.group(1).split(',')]
+        eq(params, ['ctx', 'albumSub'], 'albumSubDirExists 的两个参数与 Python 调用一致')
+
     # 桥上的七个方法：JS 调的每一个都得标注解，否则点了一动不动
     #
     # ⚠ 这里**不能**用"在方法签名前面 160 个字符里找 `@JavascriptInterface`"那种写法。
@@ -1710,11 +1769,11 @@ def test_isolation():
 def main():
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    for fn in (test_helpers, test_full_chain, test_share_push, test_dedup_and_partial,
-               test_partial_download, test_errors, test_net_failure_falls_back,
-               test_album_failure, test_inspect_tiny, test_quality_toggle,
-               test_settings, test_pick_source, test_update_check, test_update_download,
-               test_credit_and_referer, test_page_contract,
+    for fn in (test_helpers, test_full_chain, test_dup_hint_folder_gone, test_share_push,
+               test_dedup_and_partial, test_partial_download, test_errors,
+               test_net_failure_falls_back, test_album_failure, test_inspect_tiny,
+               test_quality_toggle, test_settings, test_pick_source, test_update_check,
+               test_update_download, test_credit_and_referer, test_page_contract,
                test_java_contract, test_isolation):
         try:
             fn()

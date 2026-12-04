@@ -3,6 +3,7 @@ package com.virmuran.imgsnag;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Environment;
 import android.provider.MediaStore;
@@ -159,5 +160,29 @@ public final class Gallery {
             throw lastError;
         }
         return ok;
+    }
+
+    /**
+     * 检查相册里某篇文章的文件夹还在不在（给「之前解析过」提醒用）。
+     *
+     * ── 为什么不直接 new File(...) 判断 ──
+     * 分区存储下 Python 与本类都探不到 Pictures 的文件系统；唯一正路是问
+     * MediaStore。用户在相册或文件管理器里删掉文件夹时，条目会一并消失，
+     * 所以「查不到条目」≈「文件夹已经不在了」。
+     *
+     * 与 publishDir 一样是给 Python 调的握手点：按 (上下文, 相册子目录) 传参。
+     * 查询失败时**宁可当"还在"** —— 结果只影响一句提醒文案，拿不准就少说话。
+     */
+    public static boolean albumSubDirExists(Context ctx, String albumSub) {
+        String rel = Environment.DIRECTORY_PICTURES + "/" + ALBUM + "/" + albumSub + "/";
+        try (Cursor c = ctx.getContentResolver().query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                new String[]{MediaStore.MediaColumns._ID},
+                MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                new String[]{rel}, null)) {
+            return c != null && c.moveToFirst();
+        } catch (Exception e) {
+            return true;
+        }
     }
 }

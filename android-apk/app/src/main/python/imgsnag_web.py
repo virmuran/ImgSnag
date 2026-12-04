@@ -502,12 +502,16 @@ class Engine:
     """
 
     def __init__(self, root=None, get=None, publish=None, when=None, version='',
-                 files_dir=None, apk_opener=None):
+                 files_dir=None, apk_opener=None, album_dir_exists=None):
         self.root = root or os.path.expanduser('~')
         os.makedirs(self.root, exist_ok=True)
         #: 注入点：测试用假网络、假相册；None = 走真实实现
         self.get = get
         self.publish = publish
+        #: 注入点：「上次保存的文件夹还在吗」探询（安卓接 MediaStore，见
+        #: `_java_album_dir_exists`）。电脑/测试没传就是 None = 探不到 ——
+        #: 当作还在，提醒里就不说下落，别瞎猜吓唬人。
+        self.album_dir_exists = album_dir_exists
         #: 注入点：给文件夹名一个「假装是别的时刻」的机会；不注入就用当前时间。
         #: 写成 `lambda: None` 而不是留着 None —— 调用处是 `self.when()`，
         #: 留着 None 会炸在 "'NoneType' object is not callable"（测试当场抓到过）。
@@ -736,8 +740,21 @@ class Engine:
                 prev = self.hist.find_previous(self.source)
             except Exception:                                       # noqa: BLE001
                 prev = None      # 查询失败只是少了条提醒，不该挡住解析结果
+            hint = ('⚠ 之前解析过：' + prev.previous_hint()) if prev else ''
+            # 上次保存的文件夹还在不在？删了的话直说下落 —— 光说「已下载 N 张」，
+            # 用户刚删完文件夹会愣住："图呢？"。文案与桌面端 app.py 同款，
+            # 改一处记得另一处。
+            if (prev and prev.status in ('done', 'partial') and prev.save_path
+                    and self.album_dir_exists is not None):
+                pf = prev.save_path.replace('\\', '/').rstrip('/').split('/')[-1]
+                if pf:
+                    if self._album_dir_exists(pf):
+                        hint += '；再下载会在图库多存一份'
+                    else:
+                        hint += ('；不过那份图已经不在了（文件夹被删或搬走），'
+                                 '现在下载会重新保存')
             with self.lock:
-                self.dup_hint = ('⚠ 之前解析过：' + prev.previous_hint()) if prev else ''
+                self.dup_hint = hint
 
             # 历史先落一条"已解析"，保存成功后同一条会被更新成"已下载"
             try:
@@ -990,6 +1007,20 @@ class Engine:
             clear_dir(out)
             return self._fail(f'写进相册失败：{type(e).__name__}: {e}')
         self._finish(out, published, dup, fail, folder, original)
+
+    def _album_dir_exists(self, folder: str) -> bool:
+        """相册里那篇文章的文件夹还在吗。
+
+        探不到（没注入）/ 查挂了都当「还在」：这条结果只影响一句提醒文案，
+        拿不准就少说话，别把人吓着。
+        """
+        fn = self.album_dir_exists
+        if fn is None:
+            return True
+        try:
+            return bool(fn(folder))
+        except Exception:                                       # noqa: BLE001
+            return True
 
     def _publish(self, out_dir: str, folder: str) -> int:
         """交给 Java 写系统相册。
@@ -1642,7 +1673,7 @@ def engine() -> Engine:
 
 def start(ctx=None, version: str = '', root: str = None, get=None,
           publish=None, host: str = '127.0.0.1', port: int = 0,
-          files_dir: str = None, apk_opener=None) -> int:
+          files_dir: str = None, apk_opener=None, album_dir_exists=None) -> int:
     """起本地服务，返回端口号（Java 用它拼出要加载的网址）。
 
     只绑 `127.0.0.1`：同一 Wi-Fi 下的别的设备也连不上；而且清单里
@@ -1658,7 +1689,8 @@ def start(ctx=None, version: str = '', root: str = None, get=None,
         return _SERVER.server_address[1]
 
     _ENGINE = Engine(root=root, get=get, publish=publish or _java_publish(ctx),
-                     version=version, files_dir=files_dir, apk_opener=apk_opener)
+                     version=version, files_dir=files_dir, apk_opener=apk_opener,
+                     album_dir_exists=album_dir_exists or _java_album_dir_exists(ctx))
     _ENGINE.log_line(f'{APP_LABEL} {version}'.strip())
     _SERVER = _Server((host, port), make_handler(_ENGINE))
     _THREAD = threading.Thread(target=_SERVER.serve_forever, daemon=True)
@@ -1678,6 +1710,22 @@ def _java_publish(ctx):
         return int(Gallery.publishDir(ctx, out_dir, album_sub))
 
     return _pub
+
+
+def _java_album_dir_exists(ctx):
+    """把"文件夹还在吗"接到 Java 的 `Gallery.albumSubDirExists`；没有 ctx 返回 None。
+
+    分区存储下 Python 探不到 Pictures 的文件系统，只能问 MediaStore（Java 层）。
+    """
+    if ctx is None:
+        return None
+
+    def _exists(album_sub: str) -> bool:
+        from java import jclass                                    # noqa: PLC0415
+        Gallery = jclass(GALLERY_CLASS)
+        return bool(Gallery.albumSubDirExists(ctx, album_sub))
+
+    return _exists
 
 
 def stop():
