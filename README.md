@@ -13,7 +13,7 @@
     <img alt="deps" src="https://img.shields.io/badge/%E4%BE%9D%E8%B5%96-requests%20%2B%20PySide6--Essentials-blue">
 </div>
 <div>
-    <img alt="version" src="https://img.shields.io/badge/version-2.4.0-green">
+    <img alt="version" src="https://img.shields.io/badge/version-2.5.0-green">
     <img alt="stars" src="https://img.shields.io/github/stars/virmuran/ImgSnag?style=social">
 </div>
 <br>

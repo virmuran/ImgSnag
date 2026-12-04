@@ -14,6 +14,8 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
 import android.webkit.JavascriptInterface;
+import android.webkit.JsResult;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -219,6 +221,34 @@ public class MainActivity extends Activity {
         // 必须在 loadUrl 之前加：加晚了在部分 WebView 版本上要刷新页面才注入，
         // 表现是"第一次打开点了没反应，退出去再进就好了"——最难查的那种。
         web.addJavascriptInterface(new ClipBridge(), BRIDGE_NAME);
+
+        // JS 的 confirm()/alert() 必须有 WebChromeClient 接，否则**静默吞掉**
+        // （返回 false，什么都不弹）。实际踩过：历史里点没缓存的记录想重新
+        // 解析，确认框永远出不来，表现就是"点了没反应"；删除记录的确认也一样。
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message,
+                                       JsResult result) {
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setMessage(message)
+                        .setPositiveButton("确定", (d, w) -> result.confirm())
+                        .setNegativeButton("取消", (d, w) -> result.cancel())
+                        .setOnCancelListener(d -> result.cancel())
+                        .show();
+                return true;    // 自己处理了，别让 WebView 再弹默认框
+            }
+
+            @Override
+            public boolean onJsAlert(WebView view, String url, String message,
+                                     JsResult result) {
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setMessage(message)
+                        .setPositiveButton("确定", (d, w) -> result.confirm())
+                        .setOnCancelListener(d -> result.cancel())
+                        .show();
+                return true;
+            }
+        });
 
         web.setWebViewClient(new WebViewClient() {
             @Override

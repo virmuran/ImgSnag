@@ -1382,6 +1382,16 @@ def test_page_contract():
           '提醒行能隐藏（没解析过 / 查询失败时不显示半截话）')
     check('#dupHint{' in page, '提醒行有自己的样式（提醒是黄字，不是错误红）')
 
+    # 历史记录里没有会话缓存的行要说明下落（2026-12-04 用户实测：只少个「可重开」
+    # 字样，用户会以为"不能再解析了"——其实点它就会走重新解析，得把话说出来）。
+    # ⚠ 带引号一起比对，防子串蹭过。
+    check("' · 可重开'" in page, '有缓存的记录标「可重开」')
+    check("' · 缓存已清，点击重新解析'" in page,
+          '缓存被清的记录说明还能重新解析（不能让人猜）')
+    check("' · 点击重新解析'" in page, '失败过的记录直接给重试入口')
+    check("indexOf('html:') !== 0" in page,
+          '粘的源码（html: 开头）不引导重新解析——没有可重试的 URL')
+
     # 大图要能左右滑（用户实测反馈："只能返回再点第二张"）
     # ⚠ 一律带引号或括号一起比对：裸写 `'touchstart' in page`，
     #   把事件名改成 `touchstartx` 照样命中（子串），断言是假的。
@@ -1605,6 +1615,18 @@ def test_java_contract():
            'openViewer 里只压一层（翻页不能再压，否则翻几张就要划几次）')
         check('history.replaceState' in body.group(0),
               '翻页走 replaceState（同一层里换内容）')
+
+    # JS 的 confirm()/alert() 必须有 WebChromeClient 接 —— 安卓 WebView 不给
+    # onJsConfirm 时会把 confirm() **静默吞掉**（返回 false、什么都不弹）。
+    # 实际踩过：历史里点没缓存的记录想重新解析，确认框永远出不来，表现是
+    # "点了没反应"；删除记录的确认也一样被吞。
+    check('setWebChromeClient' in main, 'WebView 设了 WebChromeClient')
+    check('onJsConfirm' in main, 'Java 接了 onJsConfirm（不接＝JS confirm 被静默吞掉）')
+    check('onJsAlert' in main, 'Java 接了 onJsAlert')
+    # JsResult 必须被收尾（confirm/cancel 二选一）：不收尾的话对话框关了
+    # WebView 还以为在等回复，之后的 confirm 全部失效。
+    check('result.confirm()' in main and 'result.cancel()' in main,
+          'JsResult 有收尾（confirm/cancel，否则后续对话框全失效）')
 
     # 桥上的七个方法：JS 调的每一个都得标注解，否则点了一动不动
     #

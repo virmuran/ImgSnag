@@ -909,9 +909,19 @@ function loadHistory(){
       main.className = 'hmain';
       var extra = it.status === 'done'
         ? (' · 已存 ' + it.success + ' 张') : (' · ' + esc(it.status_text));
+      /* 没缓存的记录要把下落说出来，不能只少个「可重开」字样让人猜：
+         缓存被 _prune 清掉的老记录 → 说明还能重新解析；
+         解析失败过的 → 直接给重试入口；
+         粘的源码（html: 开头，没有可重试的 URL）→ 不引导，点了也重不来。 */
+      var tag = ' · 可重开';
+      if (!it.has_cache){
+        tag = (it.url && it.url.indexOf('html:') !== 0)
+          ? (it.status === 'failed' ? ' · 点击重新解析' : ' · 缓存已清，点击重新解析')
+          : '';
+      }
       main.innerHTML = '<div class="ht">' + esc(it.title) + '</div>'
         + '<div class="hm">' + esc(it.time) + ' · 共 ' + it.total + ' 张'
-        + extra + (it.has_cache ? ' · 可重开' : '') + '</div>';
+        + extra + tag + '</div>';
       main.onclick = function(){ pick(it); };
       var del = document.createElement('button');
       del.className = 'hx';
@@ -935,10 +945,10 @@ function pick(it){
         refresh();
       } else {
         toast(r.message || '打不开这次记录');
-        if (r.reason === 'nocache' && r.source) reparse(r.source);
+        if (r.reason === 'nocache' && r.source && r.source.indexOf('html:') !== 0) reparse(r.source);
       }
     });
-  } else if (it.url){
+  } else if (it.url && it.url.indexOf('html:') !== 0){
     reparse(it.url);
   } else {
     toast('这次的缓存已经清掉了');
